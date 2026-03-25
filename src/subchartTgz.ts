@@ -2,8 +2,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as tar from 'tar';
+import { collectParsedValuesPathsFromTemplateText } from './templateAction';
 
-const VALUES_PATH_REGEX = /\.Values\.([a-zA-Z0-9_.-]+)/g;
+const VALUES_PATH_REGEX = /\$?\.Values\.([a-zA-Z0-9_.-]+)/g;
 
 /** Cache: tgzPath -> { mtime, paths } */
 const tgzPathsCache = new Map<string, { mtime: number; paths: Set<string> }>();
@@ -14,6 +15,9 @@ function extractPathsFromText(text: string): string[] {
   VALUES_PATH_REGEX.lastIndex = 0;
   while ((match = VALUES_PATH_REGEX.exec(text)) !== null) {
     results.push(match[1]);
+  }
+  for (const { path: p } of collectParsedValuesPathsFromTemplateText(text)) {
+    results.push(p);
   }
   return results;
 }

@@ -21,7 +21,7 @@ function getValuesPrefixAtPosition(
 ): { prefix: string; range: vscode.Range } | null {
   const line = document.lineAt(position.line).text;
   const beforeCursor = line.slice(0, position.character);
-  const valuesMatch = beforeCursor.match(/\.Values\.([a-zA-Z0-9_.-]*)$/);
+  const valuesMatch = beforeCursor.match(/\$?\.Values\.([a-zA-Z0-9_.-]*)$/);
   if (!valuesMatch) return null;
   const prefix = valuesMatch[1];
   const startChar = beforeCursor.length - prefix.length;

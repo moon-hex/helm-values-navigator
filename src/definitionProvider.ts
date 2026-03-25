@@ -6,7 +6,7 @@ import { findTemplateDefinitionLocation, getTemplatesDir } from './templateFinde
 import { getChartDependencies } from './orphanDiagnostics';
 import { findKeyRangeInYaml, getValuesFilePaths } from './valuesResolver';
 
-const VALUES_PATH_REGEX = /\.Values\.([a-zA-Z0-9_.-]+)/g;
+const VALUES_PATH_REGEX = /\$?\.Values\.([a-zA-Z0-9_.-]+)/g;
 const INCLUDE_REGEX =
   /\{\{-?\s*include\s+"([a-zA-Z0-9_.-]+)"\s+[.\$][^}]*-?\}\}|\(\s*include\s+"([a-zA-Z0-9_.-]+)"\s+[.\$][^)]*\)/g;
 

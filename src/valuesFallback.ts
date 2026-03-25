@@ -1,4 +1,14 @@
-/** Helm values fallback support: coalesce, or, default, ternary. */
+/** Helm values fallback support: coalesce, or, default, ternary — powered by templateAction parser. */
+
+import {
+  exprContainsValuesPathAt,
+  locateTemplateAction,
+  offsetInTemplateAction,
+  parseTemplateAction,
+  type TemplateExpr,
+  valuesPathFromDotChain,
+  valuesPathFromIndexCall,
+} from './templateAction';
 
 export type FallbackArg = { type: 'values'; path: string } | { type: 'literal'; value: string };
 
@@ -10,39 +20,89 @@ export interface DefaultInfo {
   defaultIsExpression?: boolean;
 }
 
-function parseFallbackArgs(line: string, charOffset: number, fn: string): FallbackArg[] | null {
-  const openIdx = line.lastIndexOf('{{', charOffset);
-  if (openIdx < 0) return null;
-  const closeIdx = line.indexOf('}}', openIdx);
-  if (closeIdx < 0 || closeIdx < charOffset) return null;
-  const body = line.slice(openIdx, closeIdx + 2);
-  const match = body.match(new RegExp(`^\\{\\{-?\\s*${fn}\\s+`, 'i'));
-  if (!match) return null;
-  const argsStart = openIdx + match[0].length;
-  let argsStr = line.slice(argsStart, closeIdx).trimEnd();
-  if (argsStr.endsWith('-')) argsStr = argsStr.slice(0, -1).trimEnd();
-  const pipeIdx = argsStr.indexOf('|');
-  if (pipeIdx >= 0) argsStr = argsStr.slice(0, pipeIdx).trim();
-  const tokens = tokenizeArgs(argsStr);
-  return tokens;
+function exprToFallbackArg(e: TemplateExpr): FallbackArg | null {
+  const fromIndex = valuesPathFromIndexCall(e);
+  if (fromIndex !== null) return { type: 'values', path: fromIndex };
+  if (e.type === 'dotChain') {
+    const p = valuesPathFromDotChain(e);
+    return p ? { type: 'values', path: p } : null;
+  }
+  if (e.type === 'literal') return { type: 'literal', value: e.value };
+  return null;
 }
 
-function tokenizeArgs(argsStr: string): FallbackArg[] {
-  const tokens: { pos: number; arg: FallbackArg }[] = [];
-  const valuesRe = /\.Values\.([a-zA-Z0-9_.-]+)/g;
-  const literalRe = /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g;
-  let m;
-  valuesRe.lastIndex = 0;
-  while ((m = valuesRe.exec(argsStr)) !== null) {
-    tokens.push({ pos: m.index, arg: { type: 'values', path: m[1] } });
+function infoFromPipeDefault(
+  callNode: Extract<TemplateExpr, { type: 'call' }>,
+  pathStr: string
+): DefaultInfo | null {
+  if (callNode.name.toLowerCase() !== 'default') return null;
+  if (callNode.args.length < 1) return null;
+  const a0 = callNode.args[0];
+  if (a0.type === 'literal') return { path: pathStr, defaultLiteral: a0.value };
+  if (a0.type === 'dotChain') {
+    const p = valuesPathFromDotChain(a0);
+    if (p) return { path: pathStr, defaultPath: p };
+    return { path: pathStr, defaultIsExpression: true };
   }
-  literalRe.lastIndex = 0;
-  while ((m = literalRe.exec(argsStr)) !== null) {
-    const val = m[1] !== undefined ? m[1].replace(/\\"/g, '"') : m[2].replace(/\\'/g, "'");
-    tokens.push({ pos: m.index, arg: { type: 'literal', value: val } });
+  return { path: pathStr, defaultIsExpression: true };
+}
+
+function directDefaultInfo(
+  call: Extract<TemplateExpr, { type: 'call' }>,
+  pathStr: string,
+  offset: number
+): DefaultInfo | null {
+  if (call.name.toLowerCase() !== 'default') return null;
+  const pathArgIdx = call.args.findIndex((a) => exprContainsValuesPathAt(a, pathStr, offset));
+  if (pathArgIdx < 0) return null;
+  const dvCandidates = call.args.filter((_, j) => j !== pathArgIdx);
+  if (dvCandidates.length === 0) return null;
+  const dv = dvCandidates[0];
+  if (dv.type === 'literal') return { path: pathStr, defaultLiteral: dv.value };
+  if (dv.type === 'dotChain') {
+    const p = valuesPathFromDotChain(dv);
+    if (p) return { path: pathStr, defaultPath: p };
+    return { path: pathStr, defaultIsExpression: true };
   }
-  tokens.sort((a, b) => a.pos - b.pos);
-  return tokens.map((t) => t.arg);
+  return { path: pathStr, defaultIsExpression: true };
+}
+
+function parseAst(line: string, charOffset: number): { ast: TemplateExpr; offset: number } | null {
+  const loc = locateTemplateAction(line, charOffset);
+  if (!loc) return null;
+  try {
+    const ast = parseTemplateAction(loc.inner, 0);
+    return { ast, offset: offsetInTemplateAction(loc, charOffset) };
+  } catch {
+    return null;
+  }
+}
+
+function pipelineStages(ast: TemplateExpr): TemplateExpr[] {
+  return ast.type === 'pipeline' ? ast.stages : [ast];
+}
+
+/** Parse default expression: `default "x" .Values.foo`, `.Values.foo | default "x"`, nested parens, chained `| default`. */
+export function parseDefault(line: string, pathStr: string, charOffset: number): DefaultInfo | null {
+  const parsed = parseAst(line, charOffset);
+  if (!parsed) return null;
+  const { ast, offset } = parsed;
+  const stages = pipelineStages(ast);
+  const idx = stages.findIndex((st) => exprContainsValuesPathAt(st, pathStr, offset));
+  if (idx < 0) return null;
+
+  if (idx < stages.length - 1) {
+    const next = stages[idx + 1];
+    if (next.type === 'call' && next.name.toLowerCase() === 'default') {
+      return infoFromPipeDefault(next, pathStr);
+    }
+  }
+
+  const st = stages[idx];
+  if (st.type === 'call' && st.name.toLowerCase() === 'default') {
+    return directDefaultInfo(st, pathStr, offset);
+  }
+  return null;
 }
 
 export type FallbackContext =
@@ -57,22 +117,56 @@ export function getFallbackContext(
   pathStr: string,
   charOffset: number
 ): FallbackContext | null {
-  const ctx = extractBlockAndArgs(line, charOffset);
-  if (!ctx) return null;
-  const { argsStr, args, fn } = ctx;
-  if (!args) {
+  const parsed = parseAst(line, charOffset);
+  if (!parsed) return null;
+  const { ast, offset } = parsed;
+  const stages = pipelineStages(ast);
+  const head = stages[0];
+  if (head.type !== 'call') {
     const defaultInfo = parseDefault(line, pathStr, charOffset);
     return defaultInfo ? { type: 'default', info: defaultInfo } : null;
   }
-  const pathIdx = args.findIndex((a) => a.type === 'values' && a.path === pathStr);
-  if (pathIdx < 0) return null;
-  if (fn === 'coalesce' && args.length >= 2 && pathIdx < args.length - 1)
-    return { type: 'coalesce', args };
-  if (fn === 'or' && args.length >= 2 && pathIdx < args.length - 1)
-    return { type: 'or', args };
-  if (fn === 'ternary' && args.length === 3)
-    return { type: 'ternary', info: { thenArg: args[0], elseArg: args[1], conditionArg: args[2] } };
-  return null;
+
+  const fn = head.name.toLowerCase();
+  if (fn === 'coalesce' || fn === 'or') {
+    const pathCallIdx = head.args.findIndex((a) => exprContainsValuesPathAt(a, pathStr, offset));
+    if (pathCallIdx >= 0) {
+      const flat: FallbackArg[] = [];
+      for (const a of head.args) {
+        const fa = exprToFallbackArg(a);
+        if (fa) flat.push(fa);
+      }
+      let pathFlatIdx = -1;
+      let f = 0;
+      for (let i = 0; i < head.args.length; i++) {
+        if (exprToFallbackArg(head.args[i])) {
+          if (i === pathCallIdx) pathFlatIdx = f;
+          f++;
+        }
+      }
+      if (pathFlatIdx >= 0 && flat.length >= 2 && pathFlatIdx < flat.length - 1) {
+        return fn === 'coalesce' ? { type: 'coalesce', args: flat } : { type: 'or', args: flat };
+      }
+    }
+  }
+
+  if (fn === 'ternary' && head.args.length === 3) {
+    const pathCallIdx = head.args.findIndex((a) => exprContainsValuesPathAt(a, pathStr, offset));
+    if (pathCallIdx < 0) return null;
+    const t0 = exprToFallbackArg(head.args[0]);
+    const t1 = exprToFallbackArg(head.args[1]);
+    const t2 = exprToFallbackArg(head.args[2]);
+    if (t0 && t1 && t2) {
+      return {
+        type: 'ternary',
+        info: { thenArg: t0, elseArg: t1, conditionArg: t2 },
+      };
+    }
+    return null;
+  }
+
+  const defaultInfo = parseDefault(line, pathStr, charOffset);
+  return defaultInfo ? { type: 'default', info: defaultInfo } : null;
 }
 
 /**
@@ -91,77 +185,6 @@ export function hasValuesFallback(line: string, pathStr: string, charOffset: num
 export function hasExpressionStyleDefault(line: string, pathStr: string, charOffset: number): boolean {
   const info = parseDefault(line, pathStr, charOffset);
   return info?.defaultIsExpression === true;
-}
-
-function extractBlockAndArgs(
-  line: string,
-  charOffset: number
-): { argsStr: string; args: FallbackArg[] | null; fn: string } | null {
-  const openIdx = line.lastIndexOf('{{', charOffset);
-  if (openIdx < 0) return null;
-  const closeIdx = line.indexOf('}}', openIdx);
-  if (closeIdx < 0 || closeIdx < charOffset) return null;
-  let argsStr = line
-    .slice(openIdx, closeIdx + 2)
-    .replace(/^\{\{-?\s*/, '')
-    .replace(/\s*-?\}\}$/, '')
-    .trim();
-  const pipeIdx = argsStr.indexOf('|');
-  if (pipeIdx >= 0) argsStr = argsStr.slice(0, pipeIdx).trim();
-  const fnMatch = argsStr.match(/^(coalesce|or|ternary)\s+/i);
-  if (fnMatch) {
-    const fn = fnMatch[1].toLowerCase();
-    const rest = argsStr.slice(fnMatch[0].length);
-    return { argsStr, args: tokenizeArgs(rest), fn };
-  }
-  return { argsStr, args: null, fn: '' };
-}
-
-/** Parse default expression. Handles: default "x" .Values.foo and .Values.foo | default "x" */
-export function parseDefault(line: string, pathStr: string, charOffset: number): DefaultInfo | null {
-  const valuesDotPath = `.Values.${pathStr}`;
-  let pathIdx = line.indexOf(valuesDotPath);
-  while (pathIdx >= 0) {
-    if (charOffset >= pathIdx && charOffset < pathIdx + valuesDotPath.length) break;
-    pathIdx = line.indexOf(valuesDotPath, pathIdx + 1);
-  }
-  if (pathIdx < 0) return null;
-
-  const openIdx = line.lastIndexOf('{{', charOffset);
-  if (openIdx < 0 || openIdx > pathIdx) return null;
-  const closeIdx = line.indexOf('}}', pathIdx);
-  if (closeIdx < 0) return null;
-
-  const argsStr = line.slice(openIdx, closeIdx + 2)
-    .replace(/^\{\{-?\s*/, '')
-    .replace(/\s*-?\}\}$/, '')
-    .trim();
-
-  const pathPos = argsStr.indexOf(valuesDotPath);
-  if (pathPos < 0) return null;
-  const beforePath = argsStr.slice(0, pathPos).trim();
-  const afterPath = argsStr.slice(pathPos + valuesDotPath.length).trim();
-
-  const literalRe = /["']((?:[^"'\\]|\\.)*)["']/;
-  const valuesRe = /\.Values\.([a-zA-Z0-9_.-]+)/;
-  const matchADirect = beforePath.match(/^default\s+(.+)\s*$/s);
-  if (matchADirect) {
-    const def = matchADirect[1].trim();
-    const lit = def.match(literalRe);
-    if (lit) return { path: pathStr, defaultLiteral: lit[1].replace(/\\"/g, '"').replace(/\\'/g, "'") };
-    const v = def.match(valuesRe);
-    if (v) return { path: pathStr, defaultPath: v[1] };
-    if (def.length > 0) return { path: pathStr, defaultIsExpression: true };
-  }
-  const matchBLit = afterPath.match(/\|\s*default\s+["']((?:[^"'\\]|\\.)*)["']/i);
-  if (matchBLit) return { path: pathStr, defaultLiteral: matchBLit[1].replace(/\\"/g, '"').replace(/\\'/g, "'") };
-  const matchBVal = afterPath.match(/\|\s*default\s+\.Values\.([a-zA-Z0-9_.-]+)/i);
-  if (matchBVal) return { path: pathStr, defaultPath: matchBVal[1] };
-  const matchBExpr = afterPath.match(/^\|\s*default\s+(.+)$/i);
-  if (matchBExpr && matchBExpr[1].trim().length > 0) {
-    return { path: pathStr, defaultIsExpression: true };
-  }
-  return null;
 }
 
 export function evaluateDefault(

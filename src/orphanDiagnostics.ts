@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import * as yaml from 'js-yaml';
 import { hasExpressionStyleDefault, hasValuesFallback } from './valuesFallback';
+import { collectParsedValuesPathsFromTemplateText } from './templateAction';
 import { detectLayout, findChartYamlPaths } from './layout';
 import { getValuesPathsFromTgz } from './subchartTgz';
 import { getCachedDiagnostics, setCachedDiagnostics } from './valuesCache';
@@ -20,7 +21,7 @@ import {
   ValuesResolverContext,
 } from './valuesResolver';
 
-const VALUES_PATH_REGEX = /\.Values\.([a-zA-Z0-9_.-]+)/g;
+const VALUES_PATH_REGEX = /\$?\.Values\.([a-zA-Z0-9_.-]+)/g;
 
 /** Diagnostic code for missing subchart dependencies - enables Quick Fix. */
 export const MISSING_SUBCHART_DEPS_CODE = 'helmValues.missingSubchartDeps';
@@ -43,16 +44,28 @@ function extractValuesPathsFromText(
   text: string
 ): { path: string; range: vscode.Range }[] {
   const results: { path: string; range: vscode.Range }[] = [];
+  const seen = new Set<string>();
+  const push = (pathKey: string, range: vscode.Range): void => {
+    const k = `${pathKey}\0${range.start.line},${range.start.character},${range.end.line},${range.end.character}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    results.push({ path: pathKey, range });
+  };
+
   let match: RegExpExecArray | null;
   VALUES_PATH_REGEX.lastIndex = 0;
   while ((match = VALUES_PATH_REGEX.exec(text)) !== null) {
     const startPos = offsetToPosition(text, match.index);
     const endPos = offsetToPosition(text, match.index + match[0].length);
-    results.push({
-      path: match[1],
-      range: new vscode.Range(startPos, endPos),
-    });
+    push(match[1], new vscode.Range(startPos, endPos));
   }
+
+  for (const { path: p, span } of collectParsedValuesPathsFromTemplateText(text)) {
+    const startPos = offsetToPosition(text, span.start);
+    const endPos = offsetToPosition(text, span.end);
+    push(p, new vscode.Range(startPos, endPos));
+  }
+
   return results;
 }
 
@@ -60,17 +73,27 @@ function extractValuesPathsFromText(
  * True when `.Values.path` is in the same `{{ }}` action as `if` / `else if` (the condition).
  * Unset keys are falsy there, so Helm skips the branch — treat like an optional ref (Hint).
  */
+function valuesPathSegmentStartOnLine(line: string, charOffset: number, pathStr: string): number {
+  const valuesDotPath = `.Values.${pathStr}`;
+  const dollarPath = `$.Values.${pathStr}`;
+  for (const seg of [valuesDotPath, dollarPath]) {
+    let idx = line.indexOf(seg);
+    while (idx >= 0) {
+      if (charOffset >= idx && charOffset < idx + seg.length) return idx;
+      idx = line.indexOf(seg, idx + 1);
+    }
+  }
+  return -1;
+}
+
 function isValuesRefInIfCondition(
   line: string,
   pathStr: string,
   charOffset: number
 ): boolean {
   const valuesDotPath = `.Values.${pathStr}`;
-  let pathIdx = line.indexOf(valuesDotPath);
-  while (pathIdx >= 0) {
-    if (charOffset >= pathIdx && charOffset < pathIdx + valuesDotPath.length) break;
-    pathIdx = line.indexOf(valuesDotPath, pathIdx + 1);
-  }
+  const dollarPath = `$.Values.${pathStr}`;
+  const pathIdx = valuesPathSegmentStartOnLine(line, charOffset, pathStr);
   if (pathIdx < 0) return false;
 
   const openIdx = line.lastIndexOf('{{', charOffset);
@@ -84,7 +107,7 @@ function isValuesRefInIfCondition(
     .replace(/-?\}\}$/, '')
     .trim();
   if (!/^(if|else\s+if)\b/i.test(inner)) return false;
-  return inner.includes(valuesDotPath);
+  return inner.includes(valuesDotPath) || inner.includes(dollarPath);
 }
 
 function isExcluded(pathStr: string, excludePrefixes: string[]): boolean {

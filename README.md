@@ -6,7 +6,7 @@ VS Code extension for inspecting Helm values across environments. Hover, go-to-d
 
 ## Features
 
-- **Values hover**: Hover over `.Values.x.y.z` in `templates/**/*.{yaml,yml,tpl}` → inline table of resolved values across all environments. Works in `{{ .Values.x }}`, `{{ coalesce .Values.a .Values.b "default" }}`, `{{ or .Values.a .Values.b }}`, `{{ default "x" .Values.foo }}`, `{{ .Values.foo | default .Values.bar }}`, `{{ ternary .Values.a .Values.b .Values.flag }}`, etc. Values that differ from the base are **bold**; missing keys show `⚠ not set`.
+- **Values hover**: Hover over `.Values.x.y.z` or **`$.Values.x.y.z`** in `templates/**/*.{yaml,yml,tpl}` → inline table of resolved values across all environments. Works in `{{ .Values.x }}`, `{{ $.Values.x }}`, `{{ index .Values "key" }}` (static keys), `{{ coalesce .Values.a .Values.b "default" }}`, `{{ or .Values.a .Values.b }}`, `{{ default "x" .Values.foo }}`, `{{ .Values.foo | default .Values.bar }}`, `{{ ternary .Values.a .Values.b .Values.flag }}`, etc. Values that differ from the base are **bold**; missing keys show `⚠ not set`.
 - **Go to definition**: Ctrl+click (or F12) on `.Values.x.y.z` → jumps to the key in values files. Ctrl+click on `{{ include "template.name" . }}` → jumps to the `define` block.
 - **Completion**: Type `.` after `.Values` or inside `include "` → suggests value paths and template names.
 - **Template definition hover**: Hover over `{{ include "template.name" . }}` → shows the `define` block source (file + full definition).
@@ -18,6 +18,10 @@ VS Code extension for inspecting Helm values across environments. Hover, go-to-d
 - **Override-folder**: `helm/*/values.yaml` + `helm/*/overrides/*.yaml`. Environments inferred from override filenames.
 - **Standalone**: Plain chart with `values.yaml` only. Single "default" environment.
 - **Custom**: Set `helmValues.environments` and `helmValues.valuesFilePattern` to use explicit env list and a pattern like `values/values-{env}.yml`. Base path via `helmValues.valuesBasePath`. Takes precedence over helmfile/override-folder when both are set.
+
+## Implementation
+
+Hover “effective value” and orphan rules for `default` / `coalesce` / `or` / `ternary` use **`src/templateAction.ts`**: it parses one template action (text inside `{{ … }}`) as pipelines (`|`), function calls, parenthesized sub-expressions, string literals, **`.Values…` and `$.Values…`**, bare `.`, and static **`index .Values "key" …`** chains. This is **not** a full Go `text`/Sprig evaluator; unknown or very dynamic expressions are treated conservatively.
 
 ## See also my other work!
 
@@ -40,6 +44,6 @@ VS Code extension for inspecting Helm values across environments. Hover, go-to-d
 
 ## Version history
 
-Current release: **0.5.3** — missing `.Values` keys used only in an `{{ if }}` / `{{ else if }}` condition are **Hints** (falsy when unset), not errors. Full notes: [CHANGELOG.md](CHANGELOG.md).
+Current release: **0.6.0** — template parser supports **`$.Values`**, bare **`.`**, and static **`index .Values …`**; missing `.Values` keys used only in an `{{ if }}` / `{{ else if }}` condition are still **Hints** (falsy when unset), not errors. Full notes: [CHANGELOG.md](CHANGELOG.md).
 
-**Roadmap:** shared evaluation for Helm `{{ }}` actions (nested blocks, chained `default`, etc.) across diagnostics and hover — planned, not shipped in 0.5.3.
+**Roadmap:** associate `.Values` refs with multi-line blocks (`if` / `range` / `with` across lines); expand whitelisted functions beyond what `templateAction` + `valuesFallback` cover today.

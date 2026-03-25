@@ -21,8 +21,8 @@ import {
   getFallbackContext,
 } from './valuesFallback';
 
-// Supports: {{ .Values.x }}, {{- if .Values.x }}, {{- with .Values.x }}, etc.
-const VALUES_PATH_REGEX = /\.Values\.([a-zA-Z0-9_.-]+)/g;
+// Supports: {{ .Values.x }}, {{ $.Values.x }}, {{- if .Values.x }}, etc.
+const VALUES_PATH_REGEX = /\$?\.Values\.([a-zA-Z0-9_.-]+)/g;
 
 // Supports: {{ include "name" . }}, {{- include "name" . -}}, (include "name" .)
 const INCLUDE_REGEX = /\{\{-?\s*include\s+"([a-zA-Z0-9_.-]+)"\s+[.\$][^}]*-?\}\}|\(\s*include\s+"([a-zA-Z0-9_.-]+)"\s+[.\$][^)]*\)/g;

@@ -2,6 +2,16 @@
 
 All notable changes to Helm Values Navigator will be documented in this file.
 
+## [0.6.0] - 2026-03-25
+
+### Added
+
+- **Template parser** (`src/templateAction.ts`): root field access **`$.Values…` / `$.Release…`** (Helm `with` / `range` idiom), bare **`.`**, and **`index .Values "key" …`** for static path extraction. Hover, go-to-definition, completion, and orphan scanning recognize **`$.Values.path`** via regex; lines using **`index`** with `.Values` also contribute paths from the structured parse.
+
+### Changed
+
+- **Values fallback** (`valuesFallback.ts`): `default` / `coalesce` / `or` / `ternary` use the expanded parser (including `index` and `$.Values` in arguments).
+
 ## [0.5.3] - 2026-03-26
 
 ### Changed
