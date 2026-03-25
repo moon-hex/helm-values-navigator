@@ -2,6 +2,12 @@
 
 All notable changes to Helm Values Navigator will be documented in this file.
 
+## [0.5.3] - 2026-03-26
+
+### Changed
+
+- **Orphan diagnostics**: A `.Values` path missing from values files but used only inside the same `{{ }}` tag as `if` / `else if` is a **Hint** (unset is falsy; branch skipped), not an Error.
+
 ## [0.5.2] - 2025-03-25
 
 ### Changed

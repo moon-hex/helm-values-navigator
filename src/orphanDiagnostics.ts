@@ -56,6 +56,37 @@ function extractValuesPathsFromText(
   return results;
 }
 
+/**
+ * True when `.Values.path` is in the same `{{ }}` action as `if` / `else if` (the condition).
+ * Unset keys are falsy there, so Helm skips the branch — treat like an optional ref (Hint).
+ */
+function isValuesRefInIfCondition(
+  line: string,
+  pathStr: string,
+  charOffset: number
+): boolean {
+  const valuesDotPath = `.Values.${pathStr}`;
+  let pathIdx = line.indexOf(valuesDotPath);
+  while (pathIdx >= 0) {
+    if (charOffset >= pathIdx && charOffset < pathIdx + valuesDotPath.length) break;
+    pathIdx = line.indexOf(valuesDotPath, pathIdx + 1);
+  }
+  if (pathIdx < 0) return false;
+
+  const openIdx = line.lastIndexOf('{{', charOffset);
+  if (openIdx < 0 || openIdx > pathIdx) return false;
+  const closeIdx = line.indexOf('}}', openIdx);
+  if (closeIdx < 0 || charOffset > closeIdx + 1) return false;
+
+  const inner = line
+    .slice(openIdx, closeIdx + 2)
+    .replace(/^\{\{-?/, '')
+    .replace(/-?\}\}$/, '')
+    .trim();
+  if (!/^(if|else\s+if)\b/i.test(inner)) return false;
+  return inner.includes(valuesDotPath);
+}
+
 function isExcluded(pathStr: string, excludePrefixes: string[]): boolean {
   return excludePrefixes.some((p) => {
     if (p.includes('*')) {
@@ -265,13 +296,21 @@ function runDiagnosticsForLayout(
       );
       if (!resolvedInAnyEnv) {
         const optionalExpr = hasExpressionStyleDefault(line, pathStr, charOffset);
+        const inIfCondition = isValuesRefInIfCondition(line, pathStr, charOffset);
+        const soft = optionalExpr || inIfCondition;
+        let msg: string;
+        if (optionalExpr) {
+          msg = `\`.Values.${pathStr}\` is not in values files; template uses a runtime default (optional)`;
+        } else if (inIfCondition) {
+          msg = `\`.Values.${pathStr}\` is not in values files; only used in an \`if\` / \`else if\` condition (falsy when unset)`;
+        } else {
+          msg = `\`.Values.${pathStr}\` is not defined in any values file`;
+        }
         diags.push(
           new vscode.Diagnostic(
             range,
-            optionalExpr
-              ? `\`.Values.${pathStr}\` is not in values files; template uses a runtime default (optional)`
-              : `\`.Values.${pathStr}\` is not defined in any values file`,
-            optionalExpr ? vscode.DiagnosticSeverity.Hint : vscode.DiagnosticSeverity.Error
+            msg,
+            soft ? vscode.DiagnosticSeverity.Hint : vscode.DiagnosticSeverity.Error
           )
         );
       }

@@ -10,7 +10,7 @@ VS Code extension for inspecting Helm values across environments. Hover, go-to-d
 - **Go to definition**: Ctrl+click (or F12) on `.Values.x.y.z` → jumps to the key in values files. Ctrl+click on `{{ include "template.name" . }}` → jumps to the `define` block.
 - **Completion**: Type `.` after `.Values` or inside `include "` → suggests value paths and template names.
 - **Template definition hover**: Hover over `{{ include "template.name" . }}` → shows the `define` block source (file + full definition).
-- **Orphan diagnostics**: Errors for `.Values` paths not defined in any values file. If the reference uses a **non-literal** default (`{{ .Values.foo | default (randAlphaNum 8) }}`, `{{ default (generateName) .Values.foo }}`, etc.), the missing key is a **Hint** (blue dotted underline) instead of an error. Quoted defaults and `| default .Values.other` still suppress the diagnostic entirely. Information-level squiggles for value keys not referenced in templates. Right-click any orphan diagnostic → **Add 'prefix' to orphan exclude list** to add to `helmValues.excludeOrphanPrefixes` (e.g. `secrets` for `.Values.secrets.*`). Values passed to dependency charts are considered used if the subchart's templates reference them. When Chart.yaml lists dependencies not found in `charts/`, an informational diagnostic appears with a **Quick Fix** to run `helm dependency update`. Command palette: **Helm: Refresh Diagnostics**, **Helm: Update Dependencies**.
+- **Orphan diagnostics**: Errors for `.Values` paths not defined in any values file. **Hint** (blue dotted underline) instead of error when: (1) the reference uses a **non-literal** default (`{{ .Values.foo | default (randAlphaNum 8) }}`, etc.), or (2) it appears only in an **`{{ if … }}` / `{{ else if … }}` condition** (unset keys are falsy, so the branch is skipped). Quoted defaults and `| default .Values.other` still suppress the diagnostic entirely. References in the `if` body (other lines or later `{{ }}` blocks) stay errors. Information-level squiggles for value keys not referenced in templates. Right-click any orphan diagnostic → **Add 'prefix' to orphan exclude list** to add to `helmValues.excludeOrphanPrefixes` (e.g. `secrets` for `.Values.secrets.*`). Values passed to dependency charts are considered used if the subchart's templates reference them. When Chart.yaml lists dependencies not found in `charts/`, an informational diagnostic appears with a **Quick Fix** to run `helm dependency update`. Command palette: **Helm: Refresh Diagnostics**, **Helm: Update Dependencies**.
 
 ## Supported layouts
 
@@ -40,4 +40,6 @@ VS Code extension for inspecting Helm values across environments. Hover, go-to-d
 
 ## Version history
 
-Current release: **0.5.2** — see [CHANGELOG.md](CHANGELOG.md) (expression-style `default` → Hint for missing `.Values` keys; hover shows `(expression)` for those defaults).
+Current release: **0.5.3** — missing `.Values` keys used only in an `{{ if }}` / `{{ else if }}` condition are **Hints** (falsy when unset), not errors. Full notes: [CHANGELOG.md](CHANGELOG.md).
+
+**Roadmap:** shared evaluation for Helm `{{ }}` actions (nested blocks, chained `default`, etc.) across diagnostics and hover — planned, not shipped in 0.5.3.
