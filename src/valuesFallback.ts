@@ -6,6 +6,8 @@ export interface DefaultInfo {
   path: string;
   defaultLiteral?: string;
   defaultPath?: string;
+  /** Function/pipeline default (e.g. `randAlphaNum 8`); not a static literal or `.Values` ref */
+  defaultIsExpression?: boolean;
 }
 
 function parseFallbackArgs(line: string, charOffset: number, fn: string): FallbackArg[] | null {
@@ -73,9 +75,22 @@ export function getFallbackContext(
   return null;
 }
 
-/** Returns true if path has any fallback (coalesce, or, default, ternary). */
+/**
+ * Returns true if path has a fallback that fully suppresses missing-value concerns
+ * (coalesce, or, static default, ternary). Expression defaults (`| default (foo 1)`)
+ * return false so diagnostics can show an optional (info-level) hint.
+ */
 export function hasValuesFallback(line: string, pathStr: string, charOffset: number): boolean {
-  return getFallbackContext(line, pathStr, charOffset) !== null;
+  const ctx = getFallbackContext(line, pathStr, charOffset);
+  if (!ctx) return false;
+  if (ctx.type === 'default' && ctx.info.defaultIsExpression) return false;
+  return true;
+}
+
+/** Missing key is optional: template uses a non-literal default (function call, include, etc.). */
+export function hasExpressionStyleDefault(line: string, pathStr: string, charOffset: number): boolean {
+  const info = parseDefault(line, pathStr, charOffset);
+  return info?.defaultIsExpression === true;
 }
 
 function extractBlockAndArgs(
@@ -136,11 +151,16 @@ export function parseDefault(line: string, pathStr: string, charOffset: number):
     if (lit) return { path: pathStr, defaultLiteral: lit[1].replace(/\\"/g, '"').replace(/\\'/g, "'") };
     const v = def.match(valuesRe);
     if (v) return { path: pathStr, defaultPath: v[1] };
+    if (def.length > 0) return { path: pathStr, defaultIsExpression: true };
   }
   const matchBLit = afterPath.match(/\|\s*default\s+["']((?:[^"'\\]|\\.)*)["']/i);
   if (matchBLit) return { path: pathStr, defaultLiteral: matchBLit[1].replace(/\\"/g, '"').replace(/\\'/g, "'") };
   const matchBVal = afterPath.match(/\|\s*default\s+\.Values\.([a-zA-Z0-9_.-]+)/i);
   if (matchBVal) return { path: pathStr, defaultPath: matchBVal[1] };
+  const matchBExpr = afterPath.match(/^\|\s*default\s+(.+)$/i);
+  if (matchBExpr && matchBExpr[1].trim().length > 0) {
+    return { path: pathStr, defaultIsExpression: true };
+  }
   return null;
 }
 

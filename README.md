@@ -10,7 +10,7 @@ VS Code extension for inspecting Helm values across environments. Hover, go-to-d
 - **Go to definition**: Ctrl+click (or F12) on `.Values.x.y.z` → jumps to the key in values files. Ctrl+click on `{{ include "template.name" . }}` → jumps to the `define` block.
 - **Completion**: Type `.` after `.Values` or inside `include "` → suggests value paths and template names.
 - **Template definition hover**: Hover over `{{ include "template.name" . }}` → shows the `define` block source (file + full definition).
-- **Orphan diagnostics**: Squiggly lines for `.Values` paths not defined in any values file (Error); hint for value keys not referenced in templates (Hint). Right-click any orphan diagnostic → **Add 'prefix' to orphan exclude list** to add to `helmValues.excludeOrphanPrefixes` (e.g. `secrets` for `.Values.secrets.*`). Values passed to dependency charts are considered used if the subchart's templates reference them. When Chart.yaml lists dependencies not found in `charts/`, an informational diagnostic appears with a **Quick Fix** to run `helm dependency update`. Command palette: **Helm: Refresh Diagnostics**, **Helm: Update Dependencies**.
+- **Orphan diagnostics**: Errors for `.Values` paths not defined in any values file. If the reference uses a **non-literal** default (`{{ .Values.foo | default (randAlphaNum 8) }}`, `{{ default (generateName) .Values.foo }}`, etc.), the missing key is a **Hint** (blue dotted underline) instead of an error. Quoted defaults and `| default .Values.other` still suppress the diagnostic entirely. Information-level squiggles for value keys not referenced in templates. Right-click any orphan diagnostic → **Add 'prefix' to orphan exclude list** to add to `helmValues.excludeOrphanPrefixes` (e.g. `secrets` for `.Values.secrets.*`). Values passed to dependency charts are considered used if the subchart's templates reference them. When Chart.yaml lists dependencies not found in `charts/`, an informational diagnostic appears with a **Quick Fix** to run `helm dependency update`. Command palette: **Helm: Refresh Diagnostics**, **Helm: Update Dependencies**.
 
 ## Supported layouts
 
@@ -37,3 +37,7 @@ VS Code extension for inspecting Helm values across environments. Hover, go-to-d
 | `helmValues.valuesFilePattern` | Pattern with `{env}` placeholder (e.g. `values/values-{env}.yml`) |
 | `helmValues.excludeOrphanPrefixes` | Path prefixes to exclude. Use `*` for one segment (e.g. `secrets.*`). Examples: `["global.images","secrets"]` |
 | `helmValues.orphanDiagnosticsEnabled` | Enable/disable orphan diagnostics (default: `true`) |
+
+## Version history
+
+Current release: **0.5.2** — see [CHANGELOG.md](CHANGELOG.md) (expression-style `default` → Hint for missing `.Values` keys; hover shows `(expression)` for those defaults).
