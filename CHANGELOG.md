@@ -2,6 +2,13 @@
 
 All notable changes to Helm Values Navigator will be documented in this file.
 
+## [0.5.2] - 2025-03-25
+
+### Changed
+
+- **Orphan diagnostics**: A `.Values` path missing from values files but used with a **non-literal** `default` (e.g. `{{ .Values.x | default (randAlphaNum 8) }}`, `{{ default (someFunc) .Values.x }}`) is reported as **Hint** (blue dotted underline) instead of Error. Quoted literals and `| default .Values.other` still suppress the diagnostic.
+- **Values hover**: Expression-style defaults show `*default:* (expression)` in the hover summary.
+
 ## [0.5.1] - 2025-03-10
 
 ### Added

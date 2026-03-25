@@ -255,8 +255,9 @@ export function registerHoverProvider(context: vscode.ExtensionContext): void {
           .join(' → ');
         md.appendMarkdown(`*or chain:* \`${chain}\`\n\n`);
       } else if (fallbackCtx?.type === 'default') {
-        const defStr =
-          fallbackCtx.info.defaultLiteral !== undefined
+        const defStr = fallbackCtx.info.defaultIsExpression
+          ? '(expression)'
+          : fallbackCtx.info.defaultLiteral !== undefined
             ? JSON.stringify(fallbackCtx.info.defaultLiteral)
             : `.Values.${fallbackCtx.info.defaultPath}`;
         md.appendMarkdown(`*default:* \`${escapeHtml(defStr)}\`\n\n`);

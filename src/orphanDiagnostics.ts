@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import * as yaml from 'js-yaml';
-import { hasValuesFallback } from './valuesFallback';
+import { hasExpressionStyleDefault, hasValuesFallback } from './valuesFallback';
 import { detectLayout, findChartYamlPaths } from './layout';
 import { getValuesPathsFromTgz } from './subchartTgz';
 import { getCachedDiagnostics, setCachedDiagnostics } from './valuesCache';
@@ -264,11 +264,14 @@ function runDiagnosticsForLayout(
         (values) => getValueAtPath(values, pathStr) !== undefined
       );
       if (!resolvedInAnyEnv) {
+        const optionalExpr = hasExpressionStyleDefault(line, pathStr, charOffset);
         diags.push(
           new vscode.Diagnostic(
             range,
-            `\`.Values.${pathStr}\` is not defined in any values file`,
-            vscode.DiagnosticSeverity.Error
+            optionalExpr
+              ? `\`.Values.${pathStr}\` is not in values files; template uses a runtime default (optional)`
+              : `\`.Values.${pathStr}\` is not defined in any values file`,
+            optionalExpr ? vscode.DiagnosticSeverity.Hint : vscode.DiagnosticSeverity.Error
           )
         );
       }
